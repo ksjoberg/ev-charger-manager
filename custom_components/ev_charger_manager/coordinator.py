@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 from .charge_strategy import (
     ChargeDecision,
     add_opportunistic_energy,
+    at_vehicle_target,
     fixed_daily_kwh_remaining,
     opportunistic_kwh_remaining,
     strategy_asap,
@@ -516,10 +517,23 @@ class EVChargerManagerCoordinator(DataUpdateCoordinator[EVChargerData]):
         )
         self._waiting_for_prices = bool(missing_prices)
 
-        # Stop immediately when EV has reached its target SoC
-        if result.ev_kwh_needed is not None and result.ev_kwh_needed <= 0:
-            decision = ChargeDecision(
-                target_current=0.0, reason="EV has reached target SoC – stopping"
+        # Once the EV has reached its own target SoC, the vehicle's limit
+        # applies unless the app's own target is lower.
+        current_soc = self._read_float(self.ev_soc_entity)
+        vehicle_target_soc = self._read_float(self.ev_target_soc_entity)
+        at_target = (
+            current_soc is not None
+            and vehicle_target_soc is not None
+            and current_soc >= vehicle_target_soc
+        )
+        prev_applied = int(self.data.applied_current) if self.data else 0
+
+        if at_target and self.fixed_daily_target_soc < vehicle_target_soc:
+            decision = at_vehicle_target(
+                ChargeDecision(target_current=0.0, reason=""),
+                current_soc,
+                vehicle_target_soc,
+                self.fixed_daily_target_soc,
             )
 
         elif missing_prices:
@@ -674,9 +688,34 @@ class EVChargerManagerCoordinator(DataUpdateCoordinator[EVChargerData]):
                 self._tracker.carry_over_kwh,
             )
 
+        if at_target and self.fixed_daily_target_soc >= vehicle_target_soc:
+            # Fixed Daily Amount has nothing left to plan at the EV's target:
+            # keep charging on if it was on, so the vehicle tops up. If the app
+            # had already stopped before the EV got there, it stays off.
+            if mode == ChargeMode.FIXED_DAILY_AMOUNT and decision.target_current <= 0:
+                decision = (
+                    ChargeDecision(
+                        target_current=float(prev_applied),
+                        reason=decision.reason,
+                    )
+                    if prev_applied > 0
+                    else ChargeDecision(
+                        target_current=0.0,
+                        reason=(
+                            "It had already stopped before the EV reached its "
+                            f"target. {decision.reason}"
+                        ),
+                    )
+                )
+            decision = at_vehicle_target(
+                decision,
+                current_soc,
+                vehicle_target_soc,
+                self.fixed_daily_target_soc,
+            )
+
         # Round to whole amperes; apply dead-band to suppress minor fluctuations
         target_amps = round(decision.target_current)
-        prev_applied = int(self.data.applied_current) if self.data else 0
         if (
             target_amps > 0
             and prev_applied > 0
@@ -748,27 +787,27 @@ class EVChargerManagerCoordinator(DataUpdateCoordinator[EVChargerData]):
             return value * 1000.0
         return value
 
+    def _read_float(self, entity_id: str | None) -> float | None:
+        """Read a numeric entity state, or None if missing or unparsable."""
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in ("unavailable", "unknown"):
+            return None
+        try:
+            return float(state.state)
+        except ValueError:
+            LOGGER.warning(
+                "Could not parse numeric value from %s: %s", entity_id, state.state
+            )
+            return None
+
     def _compute_ev_kwh_needed(self, target_soc: float | None = None) -> float | None:
         """Return kWh to a target SoC, or None if battery/SoC data is missing."""
-
-        def _read_float(entity_id: str | None) -> float | None:
-            if not entity_id:
-                return None
-            state = self.hass.states.get(entity_id)
-            if state is None or state.state in ("unavailable", "unknown"):
-                return None
-            try:
-                return float(state.state)
-            except ValueError:
-                LOGGER.warning(
-                    "Could not parse numeric value from %s: %s", entity_id, state.state
-                )
-                return None
-
-        capacity_kwh = _read_float(self.ev_battery_capacity_entity)
+        capacity_kwh = self._read_float(self.ev_battery_capacity_entity)
         if target_soc is None:
-            target_soc = _read_float(self.ev_target_soc_entity)
-        current_soc = _read_float(self.ev_soc_entity)
+            target_soc = self._read_float(self.ev_target_soc_entity)
+        current_soc = self._read_float(self.ev_soc_entity)
 
         if capacity_kwh is None or target_soc is None or current_soc is None:
             return None

@@ -101,6 +101,33 @@ def test_fixed_daily_amount_is_capped_by_soc_targets():
     assert S.fixed_daily_kwh_remaining(10, 2, 3, 8, 6) == pytest.approx(6)
 
 
+def test_at_vehicle_target_keeps_charging_on_and_explains_why():
+    asap = S.strategy_asap(16)
+    d = S.at_vehicle_target(asap, 90, 90, 100)
+    assert d.target_current == 16
+    assert d.reason.startswith(
+        "EV at 90% has reached its target (90%), the fixed daily target SoC "
+        "(100%) is not lower: charging left on at 16 A"
+    )
+    assert d.reason.endswith(asap.reason)
+
+
+def test_at_vehicle_target_explains_why_charging_stays_off():
+    off = S.ChargeDecision(target_current=0.0, reason="No solar excess available")
+    d = S.at_vehicle_target(off, 91, 90, 90)
+    assert d.target_current == 0
+    assert "is not lower: charging stays off. No solar excess available" in d.reason
+
+
+def test_at_vehicle_target_stops_when_fixed_daily_target_is_lower():
+    d = S.at_vehicle_target(S.strategy_asap(16), 90, 90, 80)
+    assert d.target_current == 0
+    assert d.reason == (
+        "EV at 90% has reached its target (90%); stopping, "
+        "the fixed daily target SoC (80%) is lower"
+    )
+
+
 def test_opportunistic_energy_can_fill_above_fixed_daily_target_to_ev_target():
     remaining_base_kwh = S.fixed_daily_kwh_remaining(10, 0, 0, 14, 4)
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from .planner import (
@@ -108,6 +108,41 @@ def opportunistic_kwh_remaining(
     if ev_kwh_needed is not None:
         remaining = min(remaining, max(0.0, ev_kwh_needed - daily_remaining_kwh))
     return remaining
+
+
+def at_vehicle_target(
+    decision: ChargeDecision,
+    current_soc: float,
+    vehicle_target_soc: float,
+    app_target_soc: float,
+) -> ChargeDecision:
+    """
+    Decide and explain charging once the EV has reached its own target SoC.
+
+    When the app's target is not lower, the vehicle's own limit applies: the
+    vehicle stops by itself and keeps the battery topped up as long as
+    charging stays enabled, so the mode's decision stands. Otherwise the app's
+    lower target has been passed and charging stops.
+    """
+    soc = f"EV at {current_soc:.0f}% has reached its target ({vehicle_target_soc:.0f}%)"
+    if app_target_soc < vehicle_target_soc:
+        return ChargeDecision(
+            target_current=0.0,
+            reason=(
+                f"{soc}; stopping, the fixed daily target SoC "
+                f"({app_target_soc:.0f}%) is lower"
+            ),
+        )
+    limit = f"{soc}, the fixed daily target SoC ({app_target_soc:.0f}%) is not lower"
+    if decision.target_current > 0:
+        return replace(
+            decision,
+            reason=(
+                f"{limit}: charging left on at {decision.target_current:.0f} A "
+                f"so the EV keeps itself topped up. {decision.reason}"
+            ),
+        )
+    return replace(decision, reason=f"{limit}: charging stays off. {decision.reason}")
 
 
 def fixed_daily_kwh_remaining(
