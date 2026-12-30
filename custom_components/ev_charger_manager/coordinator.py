@@ -26,6 +26,7 @@ from .charge_strategy import (
     strategy_asap,
     strategy_fixed_daily_amount,
     strategy_solar_excess,
+    vehicle_at_its_limit,
 )
 from .const import (
     CHARGE_MODES,
@@ -519,24 +520,31 @@ class EVChargerManagerCoordinator(DataUpdateCoordinator[EVChargerData]):
         )
         self._waiting_for_prices = bool(missing_prices)
 
-        # Once the EV has reached its own target SoC, the vehicle's limit
-        # applies unless the app's own target is lower.
+        # The EV's SoC is reported with a delay. Reaching its target stops
+        # charging only if the app's own target is lower; otherwise the EV's
+        # limit applies and the app latches into topping up.
         current_soc = self._read_float(self.ev_soc_entity)
         vehicle_target_soc = self._read_float(self.ev_target_soc_entity)
-        at_target = (
+        past_app_target = (
             current_soc is not None
             and vehicle_target_soc is not None
             and current_soc >= vehicle_target_soc
+            and self.fixed_daily_target_soc < vehicle_target_soc
+        )
+        self._tracker.topping_up = vehicle_at_its_limit(
+            current_soc,
+            vehicle_target_soc,
+            self.fixed_daily_target_soc,
+            latched=self._tracker.topping_up,
         )
         prev_applied = int(self.data.applied_current) if self.data else 0
         vehicle_topping_up = False
 
         if mode == ChargeMode.ALWAYS_ON:
             # SoC targets are ignored: the EV's own limit stops charging
-            at_target = False
             decision = strategy_always_on(self.max_current)
 
-        elif at_target and self.fixed_daily_target_soc < vehicle_target_soc:
+        elif past_app_target:
             decision = at_vehicle_target(
                 ChargeDecision(target_current=0.0, reason=""),
                 current_soc,
@@ -696,7 +704,7 @@ class EVChargerManagerCoordinator(DataUpdateCoordinator[EVChargerData]):
                 self._tracker.carry_over_kwh,
             )
 
-        if at_target and self.fixed_daily_target_soc >= vehicle_target_soc:
+        if self._tracker.topping_up and mode != ChargeMode.ALWAYS_ON:
             if mode == ChargeMode.FIXED_DAILY_AMOUNT:
                 decision = fixed_daily_at_vehicle_target(
                     decision,

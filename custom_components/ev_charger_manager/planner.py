@@ -893,6 +893,8 @@ class DailyEnergyTracker:
     last_meter_kwh: float | None = None
     last_update: datetime | None = None
     last_power_kw: float = 0.0
+    # The EV is at its own charge limit and charging is left on for topping up
+    topping_up: bool = False
 
     def update(
         self, now: datetime, window_start: datetime, meter_kwh: float | None
@@ -905,6 +907,7 @@ class DailyEnergyTracker:
             self.delivered_kwh = 0.0
             self.carry_over_kwh = self.deferred_kwh
             self.deferred_kwh = 0.0
+            self.topping_up = False
 
         if meter_kwh is not None:
             if self.last_meter_kwh is not None:
@@ -931,6 +934,7 @@ class DailyEnergyTracker:
             "last_meter_kwh": self.last_meter_kwh,
             "last_update": self.last_update.isoformat() if self.last_update else None,
             "last_power_kw": self.last_power_kw,
+            "topping_up": self.topping_up,
         }
 
     @classmethod
@@ -948,4 +952,5 @@ class DailyEnergyTracker:
             ),
             last_update=to_utc(data.get("last_update")),
             last_power_kw=float(data.get("last_power_kw") or 0.0),
+            topping_up=bool(data.get("topping_up", False)),
         )

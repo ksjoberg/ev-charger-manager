@@ -15,6 +15,12 @@ if TYPE_CHECKING:
     from datetime import datetime, tzinfo
 
 
+# Leave top-up once SoC reads this many points below the EV's target. The EV's
+# SoC is reported with a delay, so a reading just below target is not a reason
+# to stop topping up.
+TOP_UP_RELEASE_SOC_MARGIN = 3.0
+
+
 @dataclass
 class ChargeDecision:
     """Result of a charge strategy calculation."""
@@ -121,9 +127,34 @@ def opportunistic_kwh_remaining(
     return remaining
 
 
+def vehicle_at_its_limit(
+    current_soc: float | None,
+    vehicle_target_soc: float | None,
+    app_target_soc: float,
+    *,
+    latched: bool,
+    release_margin: float = TOP_UP_RELEASE_SOC_MARGIN,
+) -> bool:
+    """
+    Return whether the EV is at its own charge limit, latched against SoC lag.
+
+    Applies only when the app's target is not lower than the EV's, so the EV's
+    limit is the one that stops charging. Entered when SoC reads at or above
+    the EV's target; left only once SoC reads clearly below it. While SoC is
+    unavailable the previous state is kept.
+    """
+    if vehicle_target_soc is None or app_target_soc < vehicle_target_soc:
+        return False
+    if current_soc is None:
+        return latched
+    if current_soc >= vehicle_target_soc:
+        return True
+    return latched and current_soc > vehicle_target_soc - release_margin
+
+
 def at_vehicle_target(
     decision: ChargeDecision,
-    current_soc: float,
+    current_soc: float | None,
     vehicle_target_soc: float,
     app_target_soc: float,
 ) -> ChargeDecision:
@@ -135,7 +166,10 @@ def at_vehicle_target(
     charging stays enabled, so the mode's decision stands. Otherwise the app's
     lower target has been passed and charging stops.
     """
-    soc = f"EV at {current_soc:.0f}% has reached its target ({vehicle_target_soc:.0f}%)"
+    reading = (
+        f"SoC reads {current_soc:.0f}%" if current_soc is not None else "SoC unknown"
+    )
+    soc = f"EV has reached its target ({vehicle_target_soc:.0f}%, {reading})"
     if app_target_soc < vehicle_target_soc:
         return ChargeDecision(
             target_current=0.0,
