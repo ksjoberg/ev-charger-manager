@@ -1,11 +1,12 @@
 # EV Charger Manager
 
-A Home Assistant custom integration that controls an EV charge box by adjusting its allowed charge current based on one of three selectable strategies: charge as fast as possible, use only excess solar power, or charge a fixed amount per day at the lowest cost using solar forecasts and Nordpool spot prices.
+A Home Assistant custom integration that controls an EV charge box by adjusting its allowed charge current based on one of four selectable strategies: charge as fast as possible, keep charging always enabled, use only excess solar power, or charge a fixed amount per day at the lowest cost using solar forecasts and Nordpool spot prices.
 
 ## Features
 
-- **Three charge modes** selectable from a standard HA `select` entity:
+- **Four charge modes** selectable from a standard HA `select` entity:
   - **ASAP** – always charges at the configured maximum current
+  - **Always on** – keeps charging enabled at the maximum current and ignores all SoC targets; the car's own charge limit decides when to stop
   - **Solar excess** – sets the current proportional to estimated (or measured) solar surplus; pauses when there is insufficient excess
   - **Fixed daily amount** – plans and executes the cheapest way to charge a configured number of kWh per day, combining solar forecast, import/export prices and household base load
 - **Solar estimation** from sun geometry (latitude/longitude) and weather conditions — no extra hardware required. When a grid-power sensor is connected, measured solar export is used instead of the estimate.
@@ -86,6 +87,9 @@ All settings can be changed later without removing the integration via **Setting
 
 ### ASAP
 Writes `max_current` to the charger unconditionally. Use this when you want the car charged as quickly as possible regardless of cost or solar output.
+
+### Always on
+Writes `max_current` to the charger unconditionally and never stops for a target SoC, neither the EV's target nor the **Fixed daily target SoC**. The car stops charging at its own charge limit and keeps the battery topped up. Unlike ASAP, a lower **Fixed daily target SoC** does not stop charging.
 
 ### Solar excess
 Estimates available solar power from:

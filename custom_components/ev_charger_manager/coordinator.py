@@ -21,6 +21,7 @@ from .charge_strategy import (
     at_vehicle_target,
     fixed_daily_kwh_remaining,
     opportunistic_kwh_remaining,
+    strategy_always_on,
     strategy_asap,
     strategy_fixed_daily_amount,
     strategy_solar_excess,
@@ -528,7 +529,12 @@ class EVChargerManagerCoordinator(DataUpdateCoordinator[EVChargerData]):
         )
         prev_applied = int(self.data.applied_current) if self.data else 0
 
-        if at_target and self.fixed_daily_target_soc < vehicle_target_soc:
+        if mode == ChargeMode.ALWAYS_ON:
+            # SoC targets are ignored: the EV's own limit stops charging
+            at_target = False
+            decision = strategy_always_on(self.max_current)
+
+        elif at_target and self.fixed_daily_target_soc < vehicle_target_soc:
             decision = at_vehicle_target(
                 ChargeDecision(target_current=0.0, reason=""),
                 current_soc,

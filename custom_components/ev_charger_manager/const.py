@@ -57,12 +57,14 @@ class ChargeMode(StrEnum):
     """Available charge strategies."""
 
     ASAP = "asap"
+    ALWAYS_ON = "always_on"
     SOLAR_EXCESS = "solar_excess"
     FIXED_DAILY_AMOUNT = "fixed_daily_amount"
 
 
 CHARGE_MODES = [
     ChargeMode.ASAP,
+    ChargeMode.ALWAYS_ON,
     ChargeMode.SOLAR_EXCESS,
     ChargeMode.FIXED_DAILY_AMOUNT,
 ]

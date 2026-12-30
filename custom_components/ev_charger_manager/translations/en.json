@@ -102,6 +102,7 @@
         "name": "Charge mode",
         "state": {
           "asap": "ASAP",
+          "always_on": "Always on",
           "solar_excess": "Solar excess",
           "fixed_daily_amount": "Fixed daily amount"
         }

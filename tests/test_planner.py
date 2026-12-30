@@ -101,6 +101,14 @@ def test_fixed_daily_amount_is_capped_by_soc_targets():
     assert S.fixed_daily_kwh_remaining(10, 2, 3, 8, 6) == pytest.approx(6)
 
 
+def test_always_on_charges_at_max_current_and_explains_why():
+    d = S.strategy_always_on(16)
+    assert d.target_current == 16
+    assert d.reason == (
+        "Always on – charging at 16 A; the EV's own charge limit decides when to stop"
+    )
+
+
 def test_at_vehicle_target_keeps_charging_on_and_explains_why():
     asap = S.strategy_asap(16)
     d = S.at_vehicle_target(asap, 90, 90, 100)
