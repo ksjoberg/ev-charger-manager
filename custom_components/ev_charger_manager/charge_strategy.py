@@ -31,6 +31,17 @@ def strategy_asap(max_current: float) -> ChargeDecision:
     )
 
 
+def strategy_always_on(max_current: float) -> ChargeDecision:
+    """Keep charging enabled at the maximum current, ignoring SoC targets."""
+    return ChargeDecision(
+        target_current=max_current,
+        reason=(
+            f"Always on – charging at {max_current:.0f} A; "
+            "the EV's own charge limit decides when to stop"
+        ),
+    )
+
+
 def strategy_solar_excess(
     solar_power_kw: float,
     min_current: float,
