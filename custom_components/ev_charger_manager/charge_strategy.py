@@ -15,6 +15,12 @@ if TYPE_CHECKING:
     from datetime import datetime, tzinfo
 
 
+# Leave top-up once SoC reads this many points below the EV's target. The EV's
+# SoC is reported with a delay, so a reading just below target is not a reason
+# to stop topping up.
+TOP_UP_RELEASE_SOC_MARGIN = 3.0
+
+
 @dataclass
 class ChargeDecision:
     """Result of a charge strategy calculation."""
@@ -121,9 +127,34 @@ def opportunistic_kwh_remaining(
     return remaining
 
 
+def vehicle_at_its_limit(
+    current_soc: float | None,
+    vehicle_target_soc: float | None,
+    app_target_soc: float,
+    *,
+    latched: bool,
+    release_margin: float = TOP_UP_RELEASE_SOC_MARGIN,
+) -> bool:
+    """
+    Return whether the EV is at its own charge limit, latched against SoC lag.
+
+    Applies only when the app's target is not lower than the EV's, so the EV's
+    limit is the one that stops charging. Entered when SoC reads at or above
+    the EV's target; left only once SoC reads clearly below it. While SoC is
+    unavailable the previous state is kept.
+    """
+    if vehicle_target_soc is None or app_target_soc < vehicle_target_soc:
+        return False
+    if current_soc is None:
+        return latched
+    if current_soc >= vehicle_target_soc:
+        return True
+    return latched and current_soc > vehicle_target_soc - release_margin
+
+
 def at_vehicle_target(
     decision: ChargeDecision,
-    current_soc: float,
+    current_soc: float | None,
     vehicle_target_soc: float,
     app_target_soc: float,
 ) -> ChargeDecision:
@@ -135,7 +166,10 @@ def at_vehicle_target(
     charging stays enabled, so the mode's decision stands. Otherwise the app's
     lower target has been passed and charging stops.
     """
-    soc = f"EV at {current_soc:.0f}% has reached its target ({vehicle_target_soc:.0f}%)"
+    reading = (
+        f"SoC reads {current_soc:.0f}%" if current_soc is not None else "SoC unknown"
+    )
+    soc = f"EV has reached its target ({vehicle_target_soc:.0f}%, {reading})"
     if app_target_soc < vehicle_target_soc:
         return ChargeDecision(
             target_current=0.0,
@@ -154,6 +188,41 @@ def at_vehicle_target(
             ),
         )
     return replace(decision, reason=f"{limit}: charging stays off. {decision.reason}")
+
+
+def fixed_daily_at_vehicle_target(
+    decision: ChargeDecision,
+    daily_remaining_kwh: float,
+    min_current: float,
+) -> ChargeDecision:
+    """
+    Decide Fixed Daily Amount charging while the vehicle's own limit applies.
+
+    The plan has nothing left to charge because the EV is at its target, but
+    the vehicle stops by itself, so charging stays on for topping up while
+    part of the daily amount is still due. Once the daily amount has been
+    delivered the app has stopped charging on its own, and it stays off.
+
+    Args:
+        decision: The plan's decision for the current slot.
+        daily_remaining_kwh: Daily amount still due, not capped by SoC targets.
+        min_current: Minimum charge current the charger accepts.
+
+    """
+    if decision.target_current > 0:
+        return decision
+    if daily_remaining_kwh <= ENERGY_EPS_KWH:
+        return replace(
+            decision,
+            reason=f"The daily amount has been delivered. {decision.reason}",
+        )
+    return ChargeDecision(
+        target_current=min_current,
+        reason=(
+            f"Fixed daily: {daily_remaining_kwh:.1f} kWh of the daily amount "
+            "is still due"
+        ),
+    )
 
 
 def fixed_daily_kwh_remaining(

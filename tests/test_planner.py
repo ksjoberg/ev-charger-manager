@@ -109,13 +109,53 @@ def test_always_on_charges_at_max_current_and_explains_why():
     )
 
 
+def test_fixed_daily_keeps_topping_up_while_daily_amount_is_due():
+    plan_off = S.ChargeDecision(0.0, "Fixed daily: daily amount reached")
+    d = S.fixed_daily_at_vehicle_target(plan_off, 4.2, MIN_A)
+    assert d.target_current == MIN_A
+    assert d.reason == "Fixed daily: 4.2 kWh of the daily amount is still due"
+
+
+def test_fixed_daily_stays_off_at_vehicle_target_once_daily_amount_delivered():
+    plan_off = S.ChargeDecision(0.0, "Fixed daily: daily amount reached")
+    d = S.fixed_daily_at_vehicle_target(plan_off, 0.0, MIN_A)
+    assert d.target_current == 0
+    assert d.reason.startswith("The daily amount has been delivered.")
+
+
+def test_fixed_daily_at_vehicle_target_keeps_a_planned_current():
+    plan_on = S.ChargeDecision(10.0, "Fixed daily: charging 10 A")
+    assert S.fixed_daily_at_vehicle_target(plan_on, 4.2, MIN_A) == plan_on
+
+
+def test_vehicle_limit_latches_until_soc_reads_clearly_below_target():
+    assert not S.vehicle_at_its_limit(89, 90, 100, latched=False)
+    assert S.vehicle_at_its_limit(90, 90, 100, latched=False)
+    # A delayed reading just below target keeps topping up
+    assert S.vehicle_at_its_limit(88, 90, 100, latched=True)
+    assert not S.vehicle_at_its_limit(87, 90, 100, latched=True)
+    # Unavailable SoC keeps the previous state
+    assert S.vehicle_at_its_limit(None, 90, 100, latched=True)
+    assert not S.vehicle_at_its_limit(None, 90, 100, latched=False)
+
+
+def test_vehicle_limit_never_applies_when_app_target_is_lower():
+    assert not S.vehicle_at_its_limit(90, 90, 80, latched=True)
+    assert not S.vehicle_at_its_limit(90, None, 100, latched=True)
+
+
+def test_at_vehicle_target_reports_unknown_soc():
+    d = S.at_vehicle_target(S.strategy_asap(16), None, 90, 100)
+    assert d.reason.startswith("EV has reached its target (90%, SoC unknown)")
+
+
 def test_at_vehicle_target_keeps_charging_on_and_explains_why():
     asap = S.strategy_asap(16)
     d = S.at_vehicle_target(asap, 90, 90, 100)
     assert d.target_current == 16
     assert d.reason.startswith(
-        "EV at 90% has reached its target (90%), the fixed daily target SoC "
-        "(100%) is not lower: charging left on at 16 A"
+        "EV has reached its target (90%, SoC reads 90%), the fixed daily target "
+        "SoC (100%) is not lower: charging left on at 16 A"
     )
     assert d.reason.endswith(asap.reason)
 
@@ -131,7 +171,7 @@ def test_at_vehicle_target_stops_when_fixed_daily_target_is_lower():
     d = S.at_vehicle_target(S.strategy_asap(16), 90, 90, 80)
     assert d.target_current == 0
     assert d.reason == (
-        "EV at 90% has reached its target (90%); stopping, "
+        "EV has reached its target (90%, SoC reads 90%); stopping, "
         "the fixed daily target SoC (80%) is lower"
     )
 
@@ -506,6 +546,18 @@ def test_tracker_meter_handles_counter_reset_and_window_rollover():
     tomorrow = DAY + timedelta(days=1)
     tr.update(tomorrow + timedelta(minutes=1), tomorrow, 1.5)
     assert tr.delivered_kwh == pytest.approx(0.5)
+
+
+def test_tracker_keeps_top_up_latch_until_window_rollover():
+    t = P.DailyEnergyTracker()
+    t.update(DAY, DAY, None)
+    t.topping_up = True
+    restored = P.DailyEnergyTracker.from_dict(t.as_dict())
+    assert restored.topping_up
+    restored.update(DAY + timedelta(hours=1), DAY, None)
+    assert restored.topping_up
+    restored.update(DAY + timedelta(days=1), DAY + timedelta(days=1), None)
+    assert not restored.topping_up
 
 
 def test_tracker_integrates_power_without_meter():
