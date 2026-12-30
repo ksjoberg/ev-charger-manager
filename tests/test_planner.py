@@ -109,6 +109,25 @@ def test_always_on_charges_at_max_current_and_explains_why():
     )
 
 
+def test_fixed_daily_keeps_topping_up_while_daily_amount_is_due():
+    plan_off = S.ChargeDecision(0.0, "Fixed daily: daily amount reached")
+    d = S.fixed_daily_at_vehicle_target(plan_off, 4.2, MIN_A)
+    assert d.target_current == MIN_A
+    assert d.reason == "Fixed daily: 4.2 kWh of the daily amount is still due"
+
+
+def test_fixed_daily_stays_off_at_vehicle_target_once_daily_amount_delivered():
+    plan_off = S.ChargeDecision(0.0, "Fixed daily: daily amount reached")
+    d = S.fixed_daily_at_vehicle_target(plan_off, 0.0, MIN_A)
+    assert d.target_current == 0
+    assert d.reason.startswith("The daily amount has been delivered.")
+
+
+def test_fixed_daily_at_vehicle_target_keeps_a_planned_current():
+    plan_on = S.ChargeDecision(10.0, "Fixed daily: charging 10 A")
+    assert S.fixed_daily_at_vehicle_target(plan_on, 4.2, MIN_A) == plan_on
+
+
 def test_at_vehicle_target_keeps_charging_on_and_explains_why():
     asap = S.strategy_asap(16)
     d = S.at_vehicle_target(asap, 90, 90, 100)

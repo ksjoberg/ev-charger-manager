@@ -19,6 +19,7 @@ from .charge_strategy import (
     ChargeDecision,
     add_opportunistic_energy,
     at_vehicle_target,
+    fixed_daily_at_vehicle_target,
     fixed_daily_kwh_remaining,
     opportunistic_kwh_remaining,
     strategy_always_on,
@@ -528,6 +529,7 @@ class EVChargerManagerCoordinator(DataUpdateCoordinator[EVChargerData]):
             and current_soc >= vehicle_target_soc
         )
         prev_applied = int(self.data.applied_current) if self.data else 0
+        vehicle_topping_up = False
 
         if mode == ChargeMode.ALWAYS_ON:
             # SoC targets are ignored: the EV's own limit stops charging
@@ -695,24 +697,19 @@ class EVChargerManagerCoordinator(DataUpdateCoordinator[EVChargerData]):
             )
 
         if at_target and self.fixed_daily_target_soc >= vehicle_target_soc:
-            # Fixed Daily Amount has nothing left to plan at the EV's target:
-            # keep charging on if it was on, so the vehicle tops up. If the app
-            # had already stopped before the EV got there, it stays off.
-            if mode == ChargeMode.FIXED_DAILY_AMOUNT and decision.target_current <= 0:
-                decision = (
-                    ChargeDecision(
-                        target_current=float(prev_applied),
-                        reason=decision.reason,
-                    )
-                    if prev_applied > 0
-                    else ChargeDecision(
-                        target_current=0.0,
-                        reason=(
-                            "It had already stopped before the EV reached its "
-                            f"target. {decision.reason}"
-                        ),
-                    )
+            if mode == ChargeMode.FIXED_DAILY_AMOUNT:
+                decision = fixed_daily_at_vehicle_target(
+                    decision,
+                    fixed_daily_kwh_remaining(
+                        self.daily_kwh,
+                        self._tracker.carry_over_kwh,
+                        self._tracker.delivered_kwh,
+                        None,
+                        None,
+                    ),
+                    self.min_current,
                 )
+            vehicle_topping_up = decision.target_current > 0
             decision = at_vehicle_target(
                 decision,
                 current_soc,
@@ -734,7 +731,13 @@ class EVChargerManagerCoordinator(DataUpdateCoordinator[EVChargerData]):
         # --- Apply to charger entity ---
         await self._async_set_charger_current(float(target_amps))
 
-        self._tracker.last_power_kw = target_amps * self.phases * self.voltage / 1000.0
+        # At its own limit the EV draws next to nothing, so without an energy
+        # meter don't count the offered current as delivered energy.
+        self._tracker.last_power_kw = (
+            0.0
+            if vehicle_topping_up
+            else target_amps * self.phases * self.voltage / 1000.0
+        )
         await self._store.async_save(self._tracker.as_dict())
 
         return result

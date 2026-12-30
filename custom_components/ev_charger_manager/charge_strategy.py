@@ -156,6 +156,41 @@ def at_vehicle_target(
     return replace(decision, reason=f"{limit}: charging stays off. {decision.reason}")
 
 
+def fixed_daily_at_vehicle_target(
+    decision: ChargeDecision,
+    daily_remaining_kwh: float,
+    min_current: float,
+) -> ChargeDecision:
+    """
+    Decide Fixed Daily Amount charging while the vehicle's own limit applies.
+
+    The plan has nothing left to charge because the EV is at its target, but
+    the vehicle stops by itself, so charging stays on for topping up while
+    part of the daily amount is still due. Once the daily amount has been
+    delivered the app has stopped charging on its own, and it stays off.
+
+    Args:
+        decision: The plan's decision for the current slot.
+        daily_remaining_kwh: Daily amount still due, not capped by SoC targets.
+        min_current: Minimum charge current the charger accepts.
+
+    """
+    if decision.target_current > 0:
+        return decision
+    if daily_remaining_kwh <= ENERGY_EPS_KWH:
+        return replace(
+            decision,
+            reason=f"The daily amount has been delivered. {decision.reason}",
+        )
+    return ChargeDecision(
+        target_current=min_current,
+        reason=(
+            f"Fixed daily: {daily_remaining_kwh:.1f} kWh of the daily amount "
+            "is still due"
+        ),
+    )
+
+
 def fixed_daily_kwh_remaining(
     daily_target_kwh: float,
     carry_over_kwh: float,
